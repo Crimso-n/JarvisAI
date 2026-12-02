@@ -120,6 +120,20 @@ class BrainTest(unittest.TestCase):
             self.assertIn(words, b.ask("hi"))
             self.assertEqual(b.history, [])
 
+    def test_other_errors_show_groqs_own_message(self):
+        body = '{"error":{"message":"tool call validation failed: the model did not follow the schema"}}'
+        b = brain.Brain(cfg(), post=FakeGroq(net.ApiError(400, body)))
+        reply = b.ask("hi")
+        self.assertNotIn("GROQ_MODEL", reply)
+        self.assertIn("tool call validation failed", reply)
+
+    def test_decommissioned_model(self):
+        body = '{"error":{"message":"The model x has been decommissioned","code":"model_decommissioned"}}'
+        self.assertIn("GROQ_MODEL", brain.Brain(cfg(), post=FakeGroq(net.ApiError(400, body))).ask("hi"))
+
+    def test_default_model_is_current(self):
+        self.assertEqual(config.Config().groq_model, "openai/gpt-oss-120b")
+
     def test_missing_key(self):
         self.assertIn("Groq key", brain.Brain(cfg(groq_key="")).ask("hi"))
 

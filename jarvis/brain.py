@@ -14,6 +14,13 @@ Everything you say is spoken aloud, so:
 - If you cannot do something, say so plainly. Never claim you did something you did not do."""
 
 
+def groq_message(body):
+    try:
+        return json.loads(body)["error"]["message"]
+    except (ValueError, KeyError, TypeError):
+        return body[:200]
+
+
 def explain(err, model):
     if err.status == 401:
         return "My Groq key was rejected. Please check GROQ_API_KEY in the .env file."
@@ -21,9 +28,9 @@ def explain(err, model):
         return "I've hit Groq's free usage limit. Give me a minute and try again."
     if err.status == 0:
         return "I can't reach Groq. Please check the internet connection."
-    if err.status == 404 or "model" in err.body and "not" in err.body:
+    if err.status == 404 or "model_not_found" in err.body or "decommissioned" in err.body:
         return f"Groq no longer offers the model {model}. Change GROQ_MODEL in the .env file."
-    return f"Groq returned an error, code {err.status}."
+    return f"Groq returned error {err.status}: {groq_message(err.body)}"
 
 
 class Brain:
@@ -55,6 +62,7 @@ class Brain:
                     "model": self.cfg.groq_model, "messages": msgs, "tools": TOOLS,
                     "tool_choice": "auto", "temperature": 0.6, "max_tokens": 400})
             except net.ApiError as e:
+                print(f"[groq] HTTP {e.status}: {e.body[:500]}")
                 return explain(e, self.cfg.groq_model)
             msg = resp["choices"][0]["message"]
             calls = msg.get("tool_calls") or []

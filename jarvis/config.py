@@ -27,7 +27,7 @@ def read_env(path):
 @dataclass
 class Config:
     groq_key: str = ""
-    groq_model: str = "llama-3.3-70b-versatile"
+    groq_model: str = "openai/gpt-oss-120b"
     fish_key: str = ""
     fish_voice: str = ""
     fish_model: str = "s1"
@@ -44,7 +44,7 @@ def load(path=None):
         port = 8765
     return Config(
         groq_key=v.get("GROQ_API_KEY", ""),
-        groq_model=v.get("GROQ_MODEL") or "llama-3.3-70b-versatile",
+        groq_model=v.get("GROQ_MODEL") or "openai/gpt-oss-120b",
         fish_key=v.get("FISH_API_KEY", ""),
         fish_voice=v.get("FISH_VOICE_ID", ""),
         fish_model=v.get("FISH_MODEL") or "s1",
