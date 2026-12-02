@@ -1,0 +1,266 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>J.A.R.V.I.S.</title>
+<style>
+  :root { --c: #3ad7ff; --c2: #1a6cff; --bg: #02060d; --dim: #6f8fa6; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: #d8f4ff;
+    font-family: "Segoe UI", system-ui, sans-serif; overflow: hidden; }
+  canvas { position: fixed; inset: 0; width: 100%; height: 100%; }
+  #name { position: fixed; left: 0; right: 0; top: 71%; text-align: center;
+    letter-spacing: .6em; font-size: clamp(18px, 3vw, 30px); font-weight: 300; color: var(--c);
+    text-shadow: 0 0 18px rgba(58,215,255,.8); padding-left: .6em; }
+  #state { position: fixed; left: 0; right: 0; top: calc(71% + 3em); text-align: center;
+    font-size: 13px; letter-spacing: .3em; text-transform: uppercase; color: var(--dim); }
+  #log { position: fixed; left: 16px; top: 16px; width: min(420px, calc(100% - 32px));
+    font-size: 14px; line-height: 1.45; }
+  #log p { margin: 0 0 8px; opacity: .9; }
+  #log b { color: var(--c); font-weight: 600; }
+  #clock { position: fixed; right: 16px; top: 16px; color: var(--dim); font-size: 14px;
+    letter-spacing: .15em; }
+  #bar { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%);
+    width: min(560px, calc(100% - 32px)); display: flex; gap: 8px; }
+  #bar input { flex: 1; background: rgba(10,30,50,.7); border: 1px solid rgba(58,215,255,.35);
+    color: #e8f8ff; border-radius: 22px; padding: 10px 16px; font-size: 15px; outline: none; }
+  #bar input:focus { border-color: var(--c); }
+  #bar button { background: rgba(10,30,50,.7); border: 1px solid rgba(58,215,255,.35); color: var(--c);
+    border-radius: 22px; padding: 0 16px; font-size: 14px; cursor: pointer; }
+  #bar button.on { background: var(--c); color: var(--bg); }
+  #note { position: fixed; left: 0; right: 0; bottom: 72px; text-align: center; color: #ffb35c;
+    font-size: 13px; padding: 0 16px; }
+  #wake { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center;
+    flex-direction: column; gap: 14px; background: rgba(2,6,13,.55); cursor: pointer; z-index: 5; }
+  #wake span { color: var(--c); letter-spacing: .35em; font-size: 15px; }
+  #wake small { color: var(--dim); }
+</style>
+</head>
+<body>
+<canvas id="cv"></canvas>
+<div id="name">J.A.R.V.I.S.</div>
+<div id="state">offline</div>
+<div id="log"></div>
+<div id="clock"></div>
+<div id="note"></div>
+<form id="bar" autocomplete="off">
+  <input id="txt" placeholder="Say &quot;Jarvis …&quot; or type here">
+  <button type="button" id="mic" title="Microphone on/off">MIC</button>
+</form>
+<div id="wake"><span>CLICK TO WAKE JARVIS</span><small>allow the microphone when asked</small></div>
+
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+  const cv = $('cv'), ctx = cv.getContext('2d');
+  let W = 0, H = 0, dpr = 1;
+  let state = 'offline', level = 0, target = 0;
+  let status = { brain: false, voice: false, title: 'sir', lang: 'en-US' };
+  let actx = null, analyser = null, abuf = null;
+
+  // ---------- orb ----------
+  function resize() {
+    dpr = window.devicePixelRatio || 1;
+    W = cv.width = innerWidth * dpr; H = cv.height = innerHeight * dpr;
+  }
+  addEventListener('resize', resize); resize();
+
+  const parts = Array.from({ length: 140 }, () => ({
+    a: Math.random() * Math.PI * 2, r: 1.25 + Math.random() * 0.6, s: (Math.random() - .5) * 0.004,
+    z: 0.5 + Math.random() * 1.5 }));
+  const rings = [
+    { r: 1.12, w: 2, seg: 3, gap: .5, sp: .25 },
+    { r: 1.3, w: 1, seg: 24, gap: .55, sp: -.12 },
+    { r: 1.48, w: 3, seg: 5, gap: .7, sp: .08 },
+    { r: 1.62, w: 1, seg: 1, gap: .15, sp: -.05 },
+  ];
+  const speed = { offline: .2, idle: 1, listening: 1.6, thinking: 4, speaking: 1.4 };
+
+  function frame(t) {
+    if (analyser && state === 'speaking') {
+      analyser.getByteTimeDomainData(abuf);
+      let s = 0; for (const v of abuf) s += ((v - 128) / 128) ** 2;
+      target = Math.min(1, Math.sqrt(s / abuf.length) * 4);
+    } else if (state === 'speaking') target = .35 + .3 * Math.sin(t / 90) * Math.sin(t / 37);
+    else if (state === 'listening') target = .25 + .1 * Math.sin(t / 300);
+    else if (state === 'thinking') target = .3;
+    else target = .08 + .05 * Math.sin(t / 900);
+    level += (target - level) * .2;
+
+    const cx = W / 2, cy = H * .42, R = Math.min(W, H) * .17 * (1 + level * .18);
+    const k = speed[state] || 1, time = t / 1000;
+    ctx.clearRect(0, 0, W, H);
+    ctx.globalCompositeOperation = 'lighter';
+
+    let g = ctx.createRadialGradient(cx, cy, 0, cx, cy, R * 2.6);
+    g.addColorStop(0, `rgba(90,220,255,${.35 + level * .4})`);
+    g.addColorStop(.3, `rgba(26,108,255,${.18 + level * .2})`);
+    g.addColorStop(1, 'rgba(0,10,30,0)');
+    ctx.fillStyle = g; ctx.beginPath(); ctx.arc(cx, cy, R * 2.6, 0, 7); ctx.fill();
+
+    g = ctx.createRadialGradient(cx, cy, 0, cx, cy, R * .62);
+    g.addColorStop(0, 'rgba(235,252,255,.95)');
+    g.addColorStop(.35, 'rgba(120,230,255,.85)');
+    g.addColorStop(1, 'rgba(30,120,255,0)');
+    ctx.fillStyle = g; ctx.beginPath(); ctx.arc(cx, cy, R * .62, 0, 7); ctx.fill();
+
+    ctx.strokeStyle = 'rgba(58,215,255,.85)'; ctx.shadowColor = '#3ad7ff'; ctx.shadowBlur = 12 * dpr;
+    for (const ring of rings) {
+      const rr = R * ring.r, step = Math.PI * 2 / ring.seg, rot = time * ring.sp * k;
+      ctx.lineWidth = ring.w * dpr;
+      for (let i = 0; i < ring.seg; i++) {
+        ctx.beginPath(); ctx.arc(cx, cy, rr, rot + i * step, rot + (i + 1 - ring.gap) * step); ctx.stroke();
+      }
+    }
+    ctx.shadowBlur = 0;
+    for (const p of parts) {
+      p.a += p.s * k;
+      const rr = R * (p.r + level * .25 * Math.sin(time * 3 + p.z * 5));
+      ctx.fillStyle = `rgba(120,225,255,${.25 + .3 * Math.sin(time * 2 + p.z * 9) ** 2})`;
+      ctx.beginPath(); ctx.arc(cx + Math.cos(p.a) * rr, cy + Math.sin(p.a) * rr, p.z * dpr, 0, 7); ctx.fill();
+    }
+    ctx.globalCompositeOperation = 'source-over';
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+
+  setInterval(() => {
+    $('clock').textContent = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  }, 1000);
+
+  // ---------- ui helpers ----------
+  function setState(s) {
+    state = s;
+    $('state').textContent = { idle: micOn ? 'say "jarvis"' : 'standing by', listening: 'listening',
+      thinking: 'thinking', speaking: 'speaking', offline: 'offline' }[s] || s;
+  }
+  function note(msg) { $('note').textContent = msg || ''; }
+  function log(who, text) {
+    const p = document.createElement('p');
+    const b = document.createElement('b'); b.textContent = who === 'you' ? 'You: ' : 'Jarvis: ';
+    p.append(b, text); $('log').append(p);
+    while ($('log').children.length > 6) $('log').firstChild.remove();
+  }
+  const post = (path, body) => fetch(path, { method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Jarvis': '1' }, body: JSON.stringify(body) });
+
+  // ---------- speech out ----------
+  function playMp3(buf) {
+    return actx.decodeAudioData(buf).then(audio => new Promise(res => {
+      const src = actx.createBufferSource(); src.buffer = audio;
+      src.connect(analyser); analyser.connect(actx.destination);
+      src.onended = res; src.start();
+    }));
+  }
+  function builtinSpeak(text) {
+    return new Promise(res => {
+      if (!window.speechSynthesis) return res();
+      const u = new SpeechSynthesisUtterance(text);
+      const vs = speechSynthesis.getVoices();
+      u.voice = vs.find(v => /Ryan|George|Thomas/.test(v.name) && /en-GB/.test(v.lang))
+        || vs.find(v => /en-GB/.test(v.lang)) || null;
+      u.rate = 1.02;
+      const done = () => { clearTimeout(tm); res(); };
+      const tm = setTimeout(done, 4000 + text.length * 90);
+      u.onend = done; u.onerror = done;
+      speechSynthesis.cancel(); speechSynthesis.speak(u);
+    });
+  }
+  async function speak(text) {
+    setState('speaking');
+    if (status.voice) {
+      try {
+        const r = await post('/api/tts', { text });
+        if (r.status === 200) return await playMp3(await r.arrayBuffer());
+        note('Fish Audio voice failed, using the built-in voice. Check FISH_API_KEY.');
+      } catch (e) { note('Fish Audio voice failed, using the built-in voice.'); }
+    }
+    await builtinSpeak(text);
+  }
+
+  // ---------- brain ----------
+  let busy = false, awakeUntil = 0;
+  async function ask(text) {
+    if (busy || !text) return;
+    busy = true; awakeUntil = 0; micPause(); note('');
+    log('you', text); setState('thinking');
+    let reply;
+    try {
+      const r = await post('/api/chat', { text });
+      reply = (await r.json()).reply || 'I seem to have lost my train of thought.';
+    } catch (e) { reply = "I can't reach my server. Is the Jarvis window still running?"; }
+    log('jarvis', reply);
+    await speak(reply);
+    busy = false; awakeUntil = Date.now() + 7000;
+    setState(micOn ? 'listening' : 'idle'); micResume();
+    setTimeout(() => { if (!busy && Date.now() >= awakeUntil && state === 'listening') setState('idle'); }, 7100);
+  }
+
+  // ---------- speech in ----------
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  let rec = null, micOn = false;
+  const WAKE = /\b(jarvis|jervis|jarvi)\b[\s,.!?]*/i;
+
+  function handleFinal(t) {
+    if (busy) return;
+    const m = t.match(WAKE);
+    if (m) {
+      const cmd = t.slice(m.index + m[0].length).trim();
+      if (!cmd) { awakeUntil = Date.now() + 8000; setState('listening');
+        setTimeout(() => { if (!busy && Date.now() >= awakeUntil) setState('idle'); }, 8100); return; }
+      return ask(cmd);
+    }
+    if (Date.now() < awakeUntil) ask(t);
+  }
+  function micStart() {
+    if (!SR) { note('Voice input needs Microsoft Edge or Chrome. You can still type.'); return; }
+    if (!rec) {
+      rec = new SR(); rec.lang = status.lang; rec.continuous = true; rec.interimResults = true;
+      rec.onresult = e => {
+        for (let i = e.resultIndex; i < e.results.length; i++) {
+          const r = e.results[i], t = r[0].transcript.trim();
+          if (r.isFinal) handleFinal(t);
+          else if (WAKE.test(t) && !busy) setState('listening');
+        }
+      };
+      rec.onerror = e => {
+        if (e.error === 'not-allowed' || e.error === 'service-not-allowed') {
+          micOn = false; $('mic').classList.remove('on'); setState('idle');
+          note('Microphone blocked. Allow it in the address bar settings, then press MIC.');
+        }
+      };
+      rec.onend = () => { if (micOn && !busy) setTimeout(() => { try { rec.start(); } catch (e) {} }, 250); };
+    }
+    micOn = true; $('mic').classList.add('on');
+    try { rec.start(); } catch (e) {}
+    if (!busy) setState('idle');
+  }
+  function micStop() { micOn = false; $('mic').classList.remove('on'); if (rec) rec.abort(); if (!busy) setState('idle'); }
+  function micPause() { if (rec) try { rec.abort(); } catch (e) {} }
+  function micResume() { if (micOn && rec) try { rec.start(); } catch (e) {} }
+
+  $('mic').onclick = () => (micOn ? micStop() : micStart());
+  $('bar').onsubmit = e => { e.preventDefault(); const t = $('txt').value.trim(); $('txt').value = ''; ask(t); };
+
+  // ---------- startup ----------
+  async function wake() {
+    $('wake').remove();
+    actx = new (window.AudioContext || window.webkitAudioContext)();
+    analyser = actx.createAnalyser(); analyser.fftSize = 1024; abuf = new Uint8Array(analyser.fftSize);
+    if (window.speechSynthesis) speechSynthesis.getVoices();
+    try { status = await (await fetch('/api/status')).json(); }
+    catch (e) { note("Can't reach the Jarvis server. Start it with start.bat."); return; }
+    if (!status.brain) note('No Groq key yet: add GROQ_API_KEY to the .env file and restart.');
+    setState('idle');
+    micStart();
+    const hello = `Good ${new Date().getHours() < 12 ? 'morning' : new Date().getHours() < 18 ? 'afternoon' : 'evening'}, ${status.title}. Jarvis online.`;
+    log('jarvis', hello); busy = true; micPause(); await speak(hello); busy = false;
+    setState('idle'); micResume();
+  }
+  $('wake').onclick = wake;
+  window.__jarvis = { handleFinal, setState, get state() { return state; } };
+})();
+</script>
+</body>
+</html>
